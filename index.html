@@ -15,6 +15,7 @@
     --accent: #3d5a80;      /* single neutral accent (slate blue) */
     --accent-dark: #2f4763;
     --danger: #a4483e;
+    --warn: #8a6d1f;
     --radius: 14px;
   }
 
@@ -128,6 +129,12 @@
     margin-bottom: 12px;
     display: none;
   }
+  .form-warning {
+    color: var(--warn);
+    font-size: 14px;
+    margin-bottom: 12px;
+    display: none;
+  }
   .form-actions { display: flex; gap: 10px; }
   .form-actions .btn { flex: 1; }
 
@@ -192,6 +199,7 @@
   .shift-take { font-weight: 700; margin-top: 4px; }
   .shift-owed { color: var(--accent); font-weight: 600; font-size: 15px; margin-top: 2px; }
   .shift-cut { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  .shift-cash { color: var(--muted); font-size: 15px; margin-top: 2px; }
   .badge {
     font-size: 12px;
     color: var(--muted);
@@ -215,6 +223,17 @@
     color: var(--muted);
     margin-top: 8px;
   }
+
+  /* ============ Payment dialog ============ */
+  dialog {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    color: var(--text);
+    padding: 20px;
+    width: min(360px, calc(100vw - 40px));
+  }
+  dialog::backdrop { background: rgba(45, 44, 40, 0.45); }
 </style>
 </head>
 <body>
@@ -259,6 +278,11 @@
         <label for="fTips">טיפים (₪)</label>
         <input type="number" id="fTips" min="0" step="0.01" inputmode="decimal" placeholder="0">
       </div>
+      <div class="field">
+        <label for="fCash">קיבלתי במזומן (₪)</label>
+        <input type="number" id="fCash" min="0" step="0.01" inputmode="decimal" placeholder="0">
+      </div>
+      <div class="form-warning" id="cashWarning"></div>
       <div class="form-error" id="formError"></div>
       <div class="form-actions">
         <button type="submit" class="btn primary" id="submitBtn">שמירה</button>
@@ -306,6 +330,26 @@
   <footer>הנתונים נשמרים במכשיר הזה בלבד — מומלץ לייצא גיבוי מדי פעם.</footer>
 </div>
 
+<!-- ============ Payment dialog (full or partial) ============ -->
+<dialog id="payDialog">
+  <form id="payForm" novalidate>
+    <h2>רישום תשלום</h2>
+    <div class="field">
+      <label for="payAmount">כמה שולם לך? (₪)</label>
+      <input type="number" id="payAmount" min="0.01" step="0.01" inputmode="decimal">
+    </div>
+    <div class="field">
+      <label for="payDate">תאריך התשלום</label>
+      <input type="date" id="payDate">
+    </div>
+    <div class="form-error" id="payError"></div>
+    <div class="form-actions">
+      <button type="submit" class="btn primary">רישום</button>
+      <button type="button" class="btn" id="payCancelBtn">ביטול</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 'use strict';
 
@@ -315,8 +359,10 @@
      active: 0 | 1,                    // which profile is selected
      profiles: [{
        name, rate,                     // hourly rate in ₪
-       shifts:   [{ id, date:"YYYY-MM-DD", start:"HH:MM", end:"HH:MM", tips }],
-       payments: [{ id, ts, amount }]  // settlements of the employer debt
+       shifts:   [{ id, date:"YYYY-MM-DD", start:"HH:MM", end:"HH:MM", tips, cash }],
+                                       // cash = ₪ handed to the worker at shift end
+                                       // (older entries have no cash → migrated to 0 on load)
+       payments: [{ id, ts, amount }]  // payouts recorded against the employer debt
      } x2]
    }
    ================================================================== */
@@ -347,7 +393,7 @@ function sanitizeState(data) {
     rate: (Number(p.rate) > 0) ? Number(p.rate) : 35,
     shifts: (Array.isArray(p.shifts) ? p.shifts : [])
       .filter((s) => s && validDate(s.date) && validTime(s.start) && validTime(s.end))
-      .map((s) => ({ id: s.id || uid(), date: s.date, start: s.start, end: s.end, tips: Math.max(0, Number(s.tips) || 0) })),
+      .map((s) => ({ id: s.id || uid(), date: s.date, start: s.start, end: s.end, tips: Math.max(0, Number(s.tips) || 0), cash: Math.max(0, Number(s.cash) || 0) })),
     payments: (Array.isArray(p.payments) ? p.payments : [])
       .filter((x) => x && Number(x.amount))
       .map((x) => ({ id: x.id || uid(), ts: Number(x.ts) || Date.now(), amount: Number(x.amount) }))
@@ -365,13 +411,17 @@ const profile = () => state.profiles[state.active];
 const $ = (id) => document.getElementById(id);
 
 /* ==================================================================
-   Pay logic — tips REPLACE the wage:
+   Pay logic — tips REPLACE the wage, but the EMPLOYER holds the tips:
    - wage = hours × hourly rate
-   - tips <  wage: worker keeps the tips, employer owes the difference,
-                   so the day's take-home is exactly the wage.
-   - tips >= wage: employer owes nothing. Of the excess (tips − wage)
-                   the worker keeps 85% and 15% goes to the employer.
+   - tips <  wage: the day's take-home is exactly the wage
+                   (the employer completes the tips up to the wage).
+   - tips >= wage: of the excess (tips − wage) the worker keeps 85%
+                   and 15% goes to the employer.
                    Take-home = wage + 85% of the excess.
+   Tips are collected by the employer and paid out at month's end, so
+   the ENTIRE take-home is owed by the employer — minus any cash
+   handed to the worker at the end of that shift:
+   - owed for the day = takeHome − cash
    ================================================================== */
 function shiftMinutes(start, end) {
   const [sh, sm] = start.split(':').map(Number);
@@ -386,17 +436,18 @@ function calcShift(shift, rate) {
   const hours = minutes / 60;
   const wage = hours * rate;
   const tips = shift.tips;
-  let owed = 0, employerCut = 0, takeHome;
+  const cash = shift.cash || 0;
+  let employerCut = 0, takeHome;
   if (tips < wage) {
-    owed = wage - tips;          // CASE 1: employer completes up to the wage
-    takeHome = wage;             // tips kept + amount owed = full wage
+    takeHome = wage;             // CASE 1: employer completes up to the wage
   } else {
     const excess = tips - wage;  // CASE 2: tips cover the wage, split the excess
     employerCut = excess * 0.15;
     takeHome = wage + excess * 0.85;
   }
+  const owed = takeHome - cash;  // employer holds the tips → owes the rest
   const crossesMidnight = shift.end <= shift.start;
-  return { hours, wage, tips, owed, employerCut, takeHome, crossesMidnight };
+  return { hours, wage, tips, cash, owed, employerCut, takeHome, crossesMidnight };
 }
 
 /* Current employer debt = all owed amounts minus all recorded payments */
@@ -416,6 +467,7 @@ const nisFmt = new Intl.NumberFormat('he-IL', {
 const fmt = (n) => nisFmt.format(Math.round(n * 100) / 100);
 const fmtHours = (h) => parseFloat(h.toFixed(2)) + ' שעות';
 const fmtDate = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+const tsMonth = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const weekday = (iso) => new Intl.DateTimeFormat('he-IL', { weekday: 'long' }).format(new Date(iso + 'T12:00:00'));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const todayISO = () => {
@@ -492,18 +544,23 @@ function renderMonth() {
   const p = profile();
   const inMonth = p.shifts.filter((s) => s.date.startsWith(month));
 
-  let hours = 0, tips = 0, take = 0, owed = 0;
+  let hours = 0, tips = 0, take = 0, cash = 0;
   inMonth.forEach((s) => {
     const c = calcShift(s, p.rate);
-    hours += c.hours; tips += c.tips; take += c.takeHome; owed += c.owed;
+    hours += c.hours; tips += c.tips; take += c.takeHome; cash += c.cash;
   });
+  const paidInMonth = p.payments
+    .filter((x) => tsMonth(x.ts) === month)
+    .reduce((sum, x) => sum + x.amount, 0);
   const count = inMonth.length;
   const rows = [
     ['מספר משמרות', count],
     ['סה״כ שעות', parseFloat(hours.toFixed(2))],
     ['סה״כ טיפים', fmt(tips)],
     ['סה״כ הביתה', fmt(take)],
-    ['חוב מעסיק בחודש', fmt(owed)],
+    ['מזומן שהתקבל במשמרות', fmt(cash)],
+    ['תשלומים שנרשמו החודש', fmt(paidInMonth)],
+    ['נותר לתשלום על החודש', fmt(take - cash - paidInMonth)],
     ['ממוצע למשמרת', count ? fmt(take / count) : fmt(0)]
   ];
   $('monthSummary').innerHTML = rows.map(([label, value]) =>
@@ -533,9 +590,12 @@ function renderShifts() {
     const li = document.createElement('li');
     li.className = 'shift';
 
-    const owedLine = c.owed > 0
-      ? `<div class="shift-owed">המעסיק חייב לך: ${fmt(c.owed)}</div>`
-      : `<div class="shift-cut">15% למעסיק מהעודף: ${fmt(c.employerCut)}</div>`;
+    const cutLine = c.employerCut > 0
+      ? `<div class="shift-cut">15% למעסיק מהעודף: ${fmt(c.employerCut)}</div>`
+      : '';
+    const cashLine = c.cash > 0
+      ? `<div class="shift-cash">קיבלתי במזומן: ${fmt(c.cash)}</div>`
+      : '';
 
     li.innerHTML = `
       <div class="shift-head">
@@ -550,8 +610,10 @@ function renderShifts() {
         ${c.crossesMidnight ? '<span class="badge">חוצה חצות</span>' : ''}
       </div>
       <div class="shift-line">שכר ${fmt(c.wage)} · טיפים ${fmt(c.tips)}</div>
+      ${cutLine}
       <div class="shift-line shift-take">סה״כ ליום: ${fmt(c.takeHome)}</div>
-      ${owedLine}`;
+      ${cashLine}
+      <div class="shift-owed">המעסיק חייב על היום: ${fmt(c.owed)}</div>`;
     list.appendChild(li);
   });
 
@@ -589,8 +651,28 @@ function resetForm() {
   $('fStart').value = '';
   $('fEnd').value = '';
   $('fTips').value = '';
+  $('fCash').value = '';
+  $('cashWarning').style.display = 'none';
   showError('');
 }
+
+/* Non-blocking heads-up when the cash received exceeds the day's take-home
+   (allowed — the excess simply prepays other days). */
+function updateCashWarning() {
+  const el = $('cashWarning');
+  const start = $('fStart').value, end = $('fEnd').value;
+  const tips = Math.max(0, parseFloat($('fTips').value || '0') || 0);
+  const cash = parseFloat($('fCash').value || '0') || 0;
+  if (!start || !end || start === end || cash <= 0) { el.style.display = 'none'; return; }
+  const c = calcShift({ start, end, tips, cash }, profile().rate);
+  if (cash > c.takeHome + 0.005) {
+    el.textContent = `שימו לב: המזומן שקיבלת גבוה מהסכום היומי (${fmt(c.takeHome)}). זה אפשרי — העודף ייחשב כתשלום מראש על ימים אחרים.`;
+    el.style.display = 'block';
+  } else {
+    el.style.display = 'none';
+  }
+}
+['fStart', 'fEnd', 'fTips', 'fCash'].forEach((id) => $(id).addEventListener('input', updateCashWarning));
 
 function startEdit(id) {
   const s = profile().shifts.find((x) => x.id === id);
@@ -600,6 +682,8 @@ function startEdit(id) {
   $('fStart').value = s.start;
   $('fEnd').value = s.end;
   $('fTips').value = s.tips || '';
+  $('fCash').value = s.cash || '';
+  updateCashWarning();
   $('formTitle').textContent = 'עריכת משמרת';
   $('submitBtn').textContent = 'עדכון';
   $('cancelEditBtn').style.display = '';
@@ -623,14 +707,16 @@ $('shiftForm').onsubmit = (e) => {
   const start = $('fStart').value;
   const end = $('fEnd').value;
   const tips = parseFloat($('fTips').value || '0');
+  const cash = parseFloat($('fCash').value || '0');
 
   // Validation
   if (!date) return showError('נא לבחור תאריך.');
   if (!start || !end) return showError('נא למלא שעת כניסה ושעת יציאה.');
   if (start === end) return showError('שעת היציאה חייבת להיות שונה משעת הכניסה.');
   if (isNaN(tips) || tips < 0) return showError('סכום הטיפים חייב להיות מספר חיובי (או ריק).');
+  if (isNaN(cash) || cash < 0) return showError('סכום המזומן חייב להיות מספר חיובי (או ריק).');
 
-  const data = { date, start, end, tips: Math.round(tips * 100) / 100 };
+  const data = { date, start, end, tips: Math.round(tips * 100) / 100, cash: Math.round(cash * 100) / 100 };
   if (editingId) {
     const s = profile().shifts.find((x) => x.id === editingId);
     Object.assign(s, data);
@@ -643,14 +729,34 @@ $('shiftForm').onsubmit = (e) => {
 };
 
 /* ==================================================================
-   "Paid" — settle the current employer debt
+   "Paid" — record a payment (full or partial) against the debt.
+   Opens a dialog pre-filled with the full balance; the amount can be
+   lowered for a partial payment.
    ================================================================== */
 $('paidBtn').onclick = () => {
   const b = balance(profile());
   if (b <= 0) return;
-  if (!confirm(`לרשום תשלום של ${fmt(b)}? היתרה תתאפס.`)) return;
-  profile().payments.push({ id: uid(), ts: Date.now(), amount: Math.round(b * 100) / 100 });
+  $('payAmount').value = Math.round(b * 100) / 100;
+  $('payDate').value = todayISO();
+  $('payError').style.display = 'none';
+  $('payDialog').showModal();
+};
+
+$('payCancelBtn').onclick = () => $('payDialog').close();
+
+$('payForm').onsubmit = (e) => {
+  e.preventDefault();
+  const b = balance(profile());
+  const amount = parseFloat($('payAmount').value);
+  const date = $('payDate').value;
+  const err = $('payError');
+  const fail = (msg) => { err.textContent = msg; err.style.display = 'block'; };
+  if (isNaN(amount) || amount <= 0) return fail('נא להזין סכום גדול מאפס.');
+  if (amount > b + 0.005) return fail(`הסכום גדול מהיתרה הנוכחית (${fmt(b)}).`);
+  const ts = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').getTime() : Date.now();
+  profile().payments.push({ id: uid(), ts, amount: Math.round(amount * 100) / 100 });
   save();
+  $('payDialog').close();
   render();
 };
 
