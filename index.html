@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מעקב משמרות וטיפים</title>
+<style>
+  /* ============ Design tokens ============ */
+  :root {
+    --bg: #f7f6f3;          /* warm off-white page background */
+    --card: #ffffff;
+    --border: #e4e2dc;      /* soft gray border */
+    --text: #2d2c28;
+    --muted: #8b8880;
+    --accent: #3d5a80;      /* single neutral accent (slate blue) */
+    --accent-dark: #2f4763;
+    --danger: #a4483e;
+    --radius: 14px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    font-size: 17px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 20px 16px 48px;
+  }
+
+  header { margin-bottom: 20px; }
+  h1 { font-size: 24px; font-weight: 700; margin-bottom: 14px; }
+  h2 { font-size: 17px; font-weight: 600; margin-bottom: 14px; }
+
+  /* ============ Profile toggle ============ */
+  .profile-toggle {
+    display: flex;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 4px;
+    gap: 4px;
+  }
+  .profile-toggle button {
+    flex: 1;
+    padding: 10px;
+    font-size: 16px;
+    font-weight: 600;
+    font-family: inherit;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .profile-toggle button.active { background: var(--accent); color: #fff; }
+
+  /* ============ Cards ============ */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+
+  /* ============ "How much they owe me" card ============ */
+  .owe-card { text-align: center; }
+  .owe-label { font-size: 16px; color: var(--muted); font-weight: 600; }
+  .owe-amount {
+    font-size: 42px;
+    font-weight: 700;
+    color: var(--accent);
+    margin: 6px 0 14px;
+    letter-spacing: -0.5px;
+  }
+
+  /* ============ Buttons ============ */
+  .btn {
+    display: inline-block;
+    padding: 11px 22px;
+    font-size: 16px;
+    font-weight: 600;
+    font-family: inherit;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-dark); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.block { width: 100%; }
+
+  .link-btn {
+    background: none; border: none; font-family: inherit;
+    font-size: 14px; color: var(--accent); cursor: pointer; padding: 4px 6px;
+  }
+  .link-btn.danger { color: var(--danger); }
+
+  /* ============ Forms ============ */
+  label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+  input {
+    width: 100%;
+    padding: 11px 12px;
+    font-size: 17px;
+    font-family: inherit;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  input:focus { outline: none; border-color: var(--accent); }
+  .field { margin-bottom: 14px; }
+  .row2 { display: flex; gap: 12px; }
+  .row2 .field { flex: 1; }
+  .form-error {
+    color: var(--danger);
+    font-size: 15px;
+    margin-bottom: 12px;
+    display: none;
+  }
+  .form-actions { display: flex; gap: 10px; }
+  .form-actions .btn { flex: 1; }
+
+  /* ============ Details / summary ============ */
+  details summary {
+    cursor: pointer;
+    font-size: 15px;
+    color: var(--muted);
+    font-weight: 600;
+    list-style-position: inside;
+  }
+  details[open] summary { margin-bottom: 10px; }
+
+  /* ============ Payments list ============ */
+  .payments li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 15px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+    list-style: none;
+  }
+  .payments .muted { color: var(--muted); }
+
+  /* ============ Monthly summary ============ */
+  .summary-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 16px;
+  }
+  .summary-row:last-of-type { border-bottom: none; }
+  .summary-row .label { color: var(--muted); }
+  .summary-row .value { font-weight: 600; }
+  .alltime {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  /* ============ Shift list ============ */
+  .shifts { list-style: none; }
+  .shift {
+    padding: 16px 0;
+    border-top: 1px solid var(--border);
+  }
+  .shift:first-child { border-top: none; padding-top: 0; }
+  .shift-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 4px;
+  }
+  .shift-date { font-weight: 700; font-size: 16px; }
+  .shift-meta { font-size: 15px; color: var(--muted); margin-bottom: 6px; }
+  .shift-line { font-size: 16px; }
+  .shift-take { font-weight: 700; margin-top: 4px; }
+  .shift-owed { color: var(--accent); font-weight: 600; font-size: 15px; margin-top: 2px; }
+  .shift-cut { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  .badge {
+    font-size: 12px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 1px 8px;
+    margin-inline-start: 6px;
+    vertical-align: middle;
+  }
+  .empty { color: var(--muted); text-align: center; padding: 12px 0; font-size: 16px; }
+
+  /* ============ Settings ============ */
+  .settings-card summary { font-size: 16px; color: var(--text); }
+  .backup-actions { display: flex; gap: 10px; margin-top: 6px; }
+  .backup-actions .btn { flex: 1; font-size: 15px; padding: 10px; }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 6px; }
+
+  footer {
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <h1>מעקב משמרות וטיפים</h1>
+    <!-- Profile toggle: two separate people, separate data -->
+    <div class="profile-toggle" id="profileToggle"></div>
+  </header>
+
+  <!-- ============ Running balance the employer owes ============ -->
+  <section class="card owe-card">
+    <div class="owe-label">כמה חייבים לי</div>
+    <div class="owe-amount" id="oweAmount">₪0</div>
+    <button class="btn primary" id="paidBtn">שולם ✓</button>
+    <details style="margin-top:14px">
+      <summary>היסטוריית תשלומים</summary>
+      <ul class="payments" id="paymentsList"></ul>
+    </details>
+  </section>
+
+  <!-- ============ Add / edit shift form ============ -->
+  <section class="card">
+    <h2 id="formTitle">הוספת משמרת</h2>
+    <form id="shiftForm" novalidate>
+      <div class="field">
+        <label for="fDate">תאריך</label>
+        <input type="date" id="fDate" required>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label for="fStart">שעת כניסה</label>
+          <input type="time" id="fStart" required>
+        </div>
+        <div class="field">
+          <label for="fEnd">שעת יציאה</label>
+          <input type="time" id="fEnd" required>
+        </div>
+      </div>
+      <div class="field">
+        <label for="fTips">טיפים (₪)</label>
+        <input type="number" id="fTips" min="0" step="0.01" inputmode="decimal" placeholder="0">
+      </div>
+      <div class="form-error" id="formError"></div>
+      <div class="form-actions">
+        <button type="submit" class="btn primary" id="submitBtn">שמירה</button>
+        <button type="button" class="btn" id="cancelEditBtn" style="display:none">ביטול</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- ============ Monthly summary ============ -->
+  <section class="card">
+    <h2>סיכום חודשי</h2>
+    <div class="field">
+      <input type="month" id="monthPicker">
+    </div>
+    <div id="monthSummary"></div>
+    <div class="alltime" id="allTime"></div>
+  </section>
+
+  <!-- ============ Shift list, newest first ============ -->
+  <section class="card">
+    <h2>משמרות</h2>
+    <ul class="shifts" id="shiftsList"></ul>
+  </section>
+
+  <!-- ============ Settings + backup ============ -->
+  <details class="card settings-card">
+    <summary>הגדרות וגיבוי</summary>
+    <div class="field" style="margin-top:12px">
+      <label for="sName">שם הפרופיל</label>
+      <input type="text" id="sName" maxlength="20">
+    </div>
+    <div class="field">
+      <label for="sRate">תעריף שעתי (₪)</label>
+      <input type="number" id="sRate" min="1" step="0.5" inputmode="decimal">
+      <div class="hint">שינוי התעריף מעדכן את החישוב של כל המשמרות בפרופיל הזה.</div>
+    </div>
+    <div class="backup-actions">
+      <button type="button" class="btn" id="exportBtn">ייצוא גיבוי (JSON)</button>
+      <button type="button" class="btn" id="importBtn">ייבוא גיבוי</button>
+      <input type="file" id="importFile" accept="application/json,.json" style="display:none">
+    </div>
+    <div class="hint">הייבוא מחליף את כל הנתונים הקיימים (שני הפרופילים).</div>
+  </details>
+
+  <footer>הנתונים נשמרים במכשיר הזה בלבד — מומלץ לייצא גיבוי מדי פעם.</footer>
+</div>
+
+<script>
+'use strict';
+
+/* ==================================================================
+   State — persisted to localStorage.
+   {
+     active: 0 | 1,                    // which profile is selected
+     profiles: [{
+       name, rate,                     // hourly rate in ₪
+       shifts:   [{ id, date:"YYYY-MM-DD", start:"HH:MM", end:"HH:MM", tips }],
+       payments: [{ id, ts, amount }]  // settlements of the employer debt
+     } x2]
+   }
+   ================================================================== */
+const STORAGE_KEY = 'shift-tips-tracker-v1';
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const newProfile = (name) => ({ name, rate: 35, shifts: [], payments: [] });
+const defaultState = () => ({ active: 0, profiles: [newProfile('אני'), newProfile('בת הזוג')] });
+
+function loadState() {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return sanitizeState(data) || defaultState();
+  } catch (e) {
+    return defaultState();
+  }
+}
+
+/* Validates and normalizes external data (localStorage / imported file).
+   Returns a clean state object, or null if the shape is unusable. */
+function sanitizeState(data) {
+  if (!data || !Array.isArray(data.profiles) || data.profiles.length === 0) return null;
+  const validDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const validTime = (s) => /^\d{2}:\d{2}$/.test(s);
+
+  const profiles = data.profiles.slice(0, 2).map((p, i) => ({
+    name: (typeof p.name === 'string' && p.name.trim()) ? p.name.trim() : 'פרופיל ' + (i + 1),
+    rate: (Number(p.rate) > 0) ? Number(p.rate) : 35,
+    shifts: (Array.isArray(p.shifts) ? p.shifts : [])
+      .filter((s) => s && validDate(s.date) && validTime(s.start) && validTime(s.end))
+      .map((s) => ({ id: s.id || uid(), date: s.date, start: s.start, end: s.end, tips: Math.max(0, Number(s.tips) || 0) })),
+    payments: (Array.isArray(p.payments) ? p.payments : [])
+      .filter((x) => x && Number(x.amount))
+      .map((x) => ({ id: x.id || uid(), ts: Number(x.ts) || Date.now(), amount: Number(x.amount) }))
+  }));
+  while (profiles.length < 2) profiles.push(newProfile('פרופיל ' + (profiles.length + 1)));
+  return { active: data.active === 1 ? 1 : 0, profiles };
+}
+
+function save() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+
+let state = loadState();
+let editingId = null; // shift id currently being edited, or null when adding
+
+const profile = () => state.profiles[state.active];
+const $ = (id) => document.getElementById(id);
+
+/* ==================================================================
+   Pay logic — tips REPLACE the wage:
+   - wage = hours × hourly rate
+   - tips <  wage: worker keeps the tips, employer owes the difference,
+                   so the day's take-home is exactly the wage.
+   - tips >= wage: employer owes nothing. Of the excess (tips − wage)
+                   the worker keeps 85% and 15% goes to the employer.
+                   Take-home = wage + 85% of the excess.
+   ================================================================== */
+function shiftMinutes(start, end) {
+  const [sh, sm] = start.split(':').map(Number);
+  const [eh, em] = end.split(':').map(Number);
+  let diff = (eh * 60 + em) - (sh * 60 + sm);
+  if (diff <= 0) diff += 24 * 60; // shift crosses midnight (e.g. 18:00 → 01:30)
+  return diff;
+}
+
+function calcShift(shift, rate) {
+  const minutes = shiftMinutes(shift.start, shift.end);
+  const hours = minutes / 60;
+  const wage = hours * rate;
+  const tips = shift.tips;
+  let owed = 0, employerCut = 0, takeHome;
+  if (tips < wage) {
+    owed = wage - tips;          // CASE 1: employer completes up to the wage
+    takeHome = wage;             // tips kept + amount owed = full wage
+  } else {
+    const excess = tips - wage;  // CASE 2: tips cover the wage, split the excess
+    employerCut = excess * 0.15;
+    takeHome = wage + excess * 0.85;
+  }
+  const crossesMidnight = shift.end <= shift.start;
+  return { hours, wage, tips, owed, employerCut, takeHome, crossesMidnight };
+}
+
+/* Current employer debt = all owed amounts minus all recorded payments */
+function balance(p) {
+  const owed = p.shifts.reduce((sum, s) => sum + calcShift(s, p.rate).owed, 0);
+  const paid = p.payments.reduce((sum, x) => sum + x.amount, 0);
+  return owed - paid;
+}
+
+/* ==================================================================
+   Formatting helpers
+   ================================================================== */
+const nisFmt = new Intl.NumberFormat('he-IL', {
+  style: 'currency', currency: 'ILS',
+  minimumFractionDigits: 0, maximumFractionDigits: 2
+});
+const fmt = (n) => nisFmt.format(Math.round(n * 100) / 100);
+const fmtHours = (h) => parseFloat(h.toFixed(2)) + ' שעות';
+const fmtDate = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+const weekday = (iso) => new Intl.DateTimeFormat('he-IL', { weekday: 'long' }).format(new Date(iso + 'T12:00:00'));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const todayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/* ==================================================================
+   Rendering
+   ================================================================== */
+function render() {
+  renderToggle();
+  renderOwe();
+  renderPayments();
+  renderMonth();
+  renderShifts();
+  renderSettings();
+}
+
+function renderToggle() {
+  const wrap = $('profileToggle');
+  wrap.innerHTML = '';
+  state.profiles.forEach((p, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = p.name;
+    btn.className = i === state.active ? 'active' : '';
+    btn.onclick = () => {
+      if (state.active === i) return;
+      state.active = i;
+      cancelEdit();
+      save();
+      render();
+    };
+    wrap.appendChild(btn);
+  });
+}
+
+function renderOwe() {
+  const b = balance(profile());
+  $('oweAmount').textContent = fmt(b);
+  $('paidBtn').disabled = b <= 0;
+}
+
+function renderPayments() {
+  const list = $('paymentsList');
+  const payments = [...profile().payments].sort((a, b) => b.ts - a.ts);
+  list.innerHTML = '';
+  if (payments.length === 0) {
+    list.innerHTML = '<li class="muted" style="border:none">אין תשלומים עדיין</li>';
+    return;
+  }
+  payments.forEach((pay) => {
+    const d = new Date(pay.ts);
+    const when = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    const li = document.createElement('li');
+    li.innerHTML = `<span><b>${fmt(pay.amount)}</b> <span class="muted">· ${when}</span></span>`;
+    const del = document.createElement('button');
+    del.className = 'link-btn danger';
+    del.textContent = 'מחיקה';
+    del.onclick = () => {
+      if (!confirm('למחוק את התשלום הזה? הסכום יחזור ליתרת החוב.')) return;
+      profile().payments = profile().payments.filter((x) => x.id !== pay.id);
+      save();
+      render();
+    };
+    li.appendChild(del);
+    list.appendChild(li);
+  });
+}
+
+function renderMonth() {
+  const month = $('monthPicker').value; // "YYYY-MM"
+  const p = profile();
+  const inMonth = p.shifts.filter((s) => s.date.startsWith(month));
+
+  let hours = 0, tips = 0, take = 0, owed = 0;
+  inMonth.forEach((s) => {
+    const c = calcShift(s, p.rate);
+    hours += c.hours; tips += c.tips; take += c.takeHome; owed += c.owed;
+  });
+  const count = inMonth.length;
+  const rows = [
+    ['מספר משמרות', count],
+    ['סה״כ שעות', parseFloat(hours.toFixed(2))],
+    ['סה״כ טיפים', fmt(tips)],
+    ['סה״כ הביתה', fmt(take)],
+    ['חוב מעסיק בחודש', fmt(owed)],
+    ['ממוצע למשמרת', count ? fmt(take / count) : fmt(0)]
+  ];
+  $('monthSummary').innerHTML = rows.map(([label, value]) =>
+    `<div class="summary-row"><span class="label">${label}</span><span class="value">${value}</span></div>`
+  ).join('');
+
+  // Small all-time footer
+  let atHours = 0, atTake = 0;
+  p.shifts.forEach((s) => { const c = calcShift(s, p.rate); atHours += c.hours; atTake += c.takeHome; });
+  $('allTime').textContent =
+    `סה״כ מאז ומעולם: ${p.shifts.length} משמרות · ${parseFloat(atHours.toFixed(1))} שעות · ${fmt(atTake)}`;
+}
+
+function renderShifts() {
+  const list = $('shiftsList');
+  const p = profile();
+  list.innerHTML = '';
+  if (p.shifts.length === 0) {
+    list.innerHTML = '<li class="empty">אין משמרות עדיין — הוסיפו את הראשונה למעלה 🙂</li>';
+    return;
+  }
+  // Newest first (by date, then start time)
+  const sorted = [...p.shifts].sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start));
+
+  sorted.forEach((s) => {
+    const c = calcShift(s, p.rate);
+    const li = document.createElement('li');
+    li.className = 'shift';
+
+    const owedLine = c.owed > 0
+      ? `<div class="shift-owed">המעסיק חייב לך: ${fmt(c.owed)}</div>`
+      : `<div class="shift-cut">15% למעסיק מהעודף: ${fmt(c.employerCut)}</div>`;
+
+    li.innerHTML = `
+      <div class="shift-head">
+        <span class="shift-date">${weekday(s.date)}, ${fmtDate(s.date)}</span>
+        <span>
+          <button class="link-btn" data-edit="${s.id}">עריכה</button>
+          <button class="link-btn danger" data-del="${s.id}">מחיקה</button>
+        </span>
+      </div>
+      <div class="shift-meta">
+        <span dir="ltr">${s.start}–${s.end}</span> · ${fmtHours(c.hours)}
+        ${c.crossesMidnight ? '<span class="badge">חוצה חצות</span>' : ''}
+      </div>
+      <div class="shift-line">שכר ${fmt(c.wage)} · טיפים ${fmt(c.tips)}</div>
+      <div class="shift-line shift-take">סה״כ ליום: ${fmt(c.takeHome)}</div>
+      ${owedLine}`;
+    list.appendChild(li);
+  });
+
+  // Event delegation for edit/delete buttons
+  list.querySelectorAll('[data-edit]').forEach((btn) => {
+    btn.onclick = () => startEdit(btn.dataset.edit);
+  });
+  list.querySelectorAll('[data-del]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!confirm('למחוק את המשמרת הזו?')) return;
+      p.shifts = p.shifts.filter((s) => s.id !== btn.dataset.del);
+      if (editingId === btn.dataset.del) cancelEdit();
+      save();
+      render();
+    };
+  });
+}
+
+function renderSettings() {
+  $('sName').value = profile().name;
+  $('sRate').value = profile().rate;
+}
+
+/* ==================================================================
+   Shift form — add & edit
+   ================================================================== */
+function showError(msg) {
+  const el = $('formError');
+  el.textContent = msg;
+  el.style.display = msg ? 'block' : 'none';
+}
+
+function resetForm() {
+  $('fDate').value = todayISO();
+  $('fStart').value = '';
+  $('fEnd').value = '';
+  $('fTips').value = '';
+  showError('');
+}
+
+function startEdit(id) {
+  const s = profile().shifts.find((x) => x.id === id);
+  if (!s) return;
+  editingId = id;
+  $('fDate').value = s.date;
+  $('fStart').value = s.start;
+  $('fEnd').value = s.end;
+  $('fTips').value = s.tips || '';
+  $('formTitle').textContent = 'עריכת משמרת';
+  $('submitBtn').textContent = 'עדכון';
+  $('cancelEditBtn').style.display = '';
+  showError('');
+  $('shiftForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function cancelEdit() {
+  editingId = null;
+  $('formTitle').textContent = 'הוספת משמרת';
+  $('submitBtn').textContent = 'שמירה';
+  $('cancelEditBtn').style.display = 'none';
+  resetForm();
+}
+
+$('cancelEditBtn').onclick = cancelEdit;
+
+$('shiftForm').onsubmit = (e) => {
+  e.preventDefault();
+  const date = $('fDate').value;
+  const start = $('fStart').value;
+  const end = $('fEnd').value;
+  const tips = parseFloat($('fTips').value || '0');
+
+  // Validation
+  if (!date) return showError('נא לבחור תאריך.');
+  if (!start || !end) return showError('נא למלא שעת כניסה ושעת יציאה.');
+  if (start === end) return showError('שעת היציאה חייבת להיות שונה משעת הכניסה.');
+  if (isNaN(tips) || tips < 0) return showError('סכום הטיפים חייב להיות מספר חיובי (או ריק).');
+
+  const data = { date, start, end, tips: Math.round(tips * 100) / 100 };
+  if (editingId) {
+    const s = profile().shifts.find((x) => x.id === editingId);
+    Object.assign(s, data);
+  } else {
+    profile().shifts.push({ id: uid(), ...data });
+  }
+  save();
+  cancelEdit();
+  render();
+};
+
+/* ==================================================================
+   "Paid" — settle the current employer debt
+   ================================================================== */
+$('paidBtn').onclick = () => {
+  const b = balance(profile());
+  if (b <= 0) return;
+  if (!confirm(`לרשום תשלום של ${fmt(b)}? היתרה תתאפס.`)) return;
+  profile().payments.push({ id: uid(), ts: Date.now(), amount: Math.round(b * 100) / 100 });
+  save();
+  render();
+};
+
+/* ==================================================================
+   Settings — name & hourly rate per profile
+   ================================================================== */
+$('sName').onchange = () => {
+  const name = $('sName').value.trim();
+  if (name) profile().name = name;
+  save();
+  render();
+};
+
+$('sRate').onchange = () => {
+  const rate = parseFloat($('sRate').value);
+  if (isNaN(rate) || rate <= 0) {
+    alert('התעריף חייב להיות מספר גדול מאפס.');
+    renderSettings();
+    return;
+  }
+  profile().rate = rate;
+  save();
+  render();
+};
+
+/* ==================================================================
+   Backup — export / import as JSON
+   ================================================================== */
+$('exportBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `shifts-backup-${todayISO()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+$('importBtn').onclick = () => $('importFile').click();
+
+$('importFile').onchange = () => {
+  const file = $('importFile').files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const imported = sanitizeState(JSON.parse(reader.result));
+      if (!imported) throw new Error('bad shape');
+      if (!confirm('הייבוא יחליף את כל הנתונים הקיימים בשני הפרופילים. להמשיך?')) return;
+      state = imported;
+      cancelEdit();
+      save();
+      render();
+      alert('הגיבוי נטען בהצלחה ✓');
+    } catch (err) {
+      alert('הקובץ אינו גיבוי תקין של האפליקציה.');
+    } finally {
+      $('importFile').value = '';
+    }
+  };
+  reader.readAsText(file);
+};
+
+/* ==================================================================
+   Init
+   ================================================================== */
+$('monthPicker').value = todayISO().slice(0, 7); // current month
+$('monthPicker').onchange = renderMonth;
+resetForm();
+render();
+</script>
+</body>
+</html>
