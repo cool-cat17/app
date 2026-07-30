@@ -79,9 +79,11 @@
     font-size: 42px;
     font-weight: 700;
     color: var(--accent);
-    margin: 6px 0 14px;
+    margin: 6px 0 4px;
     letter-spacing: -0.5px;
   }
+  .owe-card .after-deduction:empty { display: none; }
+  #paidBtn { margin-top: 10px; }
 
   /* ============ Buttons ============ */
   .btn {
@@ -162,15 +164,15 @@
 
   /* ============ Monthly summary ============ */
   .summary-row {
-    display: flex;
-    justify-content: space-between;
     padding: 9px 0;
     border-bottom: 1px solid var(--border);
     font-size: 16px;
   }
   .summary-row:last-of-type { border-bottom: none; }
+  .summary-row .line { display: flex; justify-content: space-between; }
   .summary-row .label { color: var(--muted); }
   .summary-row .value { font-weight: 600; }
+  .summary-row .after-deduction { margin-top: 2px; }
   .alltime {
     margin-top: 12px;
     padding-top: 12px;
@@ -200,6 +202,7 @@
   .shift-owed { color: var(--accent); font-weight: 600; font-size: 15px; margin-top: 2px; }
   .shift-cut { color: var(--muted); font-size: 15px; margin-top: 2px; }
   .shift-cash { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  .after-deduction { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .badge {
     font-size: 12px;
     color: var(--muted);
@@ -249,6 +252,7 @@
   <section class="card owe-card">
     <div class="owe-label">כמה חייבים לי</div>
     <div class="owe-amount" id="oweAmount">₪0</div>
+    <div class="after-deduction" id="oweAfterDeduction"></div>
     <button class="btn primary" id="paidBtn">שולם ✓</button>
     <details style="margin-top:14px">
       <summary>היסטוריית תשלומים</summary>
@@ -319,6 +323,12 @@
       <input type="number" id="sRate" min="1" step="0.5" inputmode="decimal">
       <div class="hint">שינוי התעריף מעדכן את החישוב של כל המשמרות בפרופיל הזה.</div>
     </div>
+    <div class="field">
+      <label for="sDeduction">אחוז ניכויים (%)</label>
+      <input type="number" id="sDeduction" min="0" max="20" step="0.5" inputmode="decimal">
+      <div class="hint">הערכה בלבד — מוצגת ליד הסכומים כדי לדעת למה לצפות בתלוש. חישוב היתרה נשאר לפי הסכום המלא.</div>
+      <div class="hint">לעובדים מתחת לגיל 18 אסור לנכות ביטוח לאומי ודמי בריאות מהשכר.</div>
+    </div>
     <div class="backup-actions">
       <button type="button" class="btn" id="exportBtn">ייצוא גיבוי (JSON)</button>
       <button type="button" class="btn" id="importBtn">ייבוא גיבוי</button>
@@ -359,6 +369,8 @@
      active: 0 | 1,                    // which profile is selected
      profiles: [{
        name, rate,                     // hourly rate in ₪
+       deductionPct,                   // estimated payroll deductions %, 0–20
+                                       // (older profiles have none → migrated to 0 on load)
        shifts:   [{ id, date:"YYYY-MM-DD", start:"HH:MM", end:"HH:MM", tips, cash }],
                                        // cash = ₪ handed to the worker at shift end
                                        // (older entries have no cash → migrated to 0 on load)
@@ -369,7 +381,7 @@
 const STORAGE_KEY = 'shift-tips-tracker-v1';
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const newProfile = (name) => ({ name, rate: 35, shifts: [], payments: [] });
+const newProfile = (name) => ({ name, rate: 35, deductionPct: 0, shifts: [], payments: [] });
 const defaultState = () => ({ active: 0, profiles: [newProfile('אני'), newProfile('בת הזוג')] });
 
 function loadState() {
@@ -391,6 +403,7 @@ function sanitizeState(data) {
   const profiles = data.profiles.slice(0, 2).map((p, i) => ({
     name: (typeof p.name === 'string' && p.name.trim()) ? p.name.trim() : 'פרופיל ' + (i + 1),
     rate: (Number(p.rate) > 0) ? Number(p.rate) : 35,
+    deductionPct: (Number(p.deductionPct) >= 0 && Number(p.deductionPct) <= 20) ? Number(p.deductionPct) : 0,
     shifts: (Array.isArray(p.shifts) ? p.shifts : [])
       .filter((s) => s && validDate(s.date) && validTime(s.start) && validTime(s.end))
       .map((s) => ({ id: s.id || uid(), date: s.date, start: s.start, end: s.end, tips: Math.max(0, Number(s.tips) || 0), cash: Math.max(0, Number(s.cash) || 0) })),
@@ -475,6 +488,15 @@ const todayISO = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/* Informational "after estimated deductions" line, shown under gross amounts
+   when the profile has a deductions % set. The balance/owed logic itself
+   always stays based on the gross amount — this is display-only. */
+function afterDeductionHtml(amount, pct) {
+  if (!pct || pct <= 0) return '';
+  const after = amount * (1 - pct / 100);
+  return `<div class="after-deduction">אחרי ניכויים (${pct}%): ${fmt(after)}</div>`;
+}
+
 /* ==================================================================
    Rendering
    ================================================================== */
@@ -509,6 +531,7 @@ function renderToggle() {
 function renderOwe() {
   const b = balance(profile());
   $('oweAmount').textContent = fmt(b);
+  $('oweAfterDeduction').innerHTML = afterDeductionHtml(b, profile().deductionPct);
   $('paidBtn').disabled = b <= 0;
 }
 
@@ -553,18 +576,19 @@ function renderMonth() {
     .filter((x) => tsMonth(x.ts) === month)
     .reduce((sum, x) => sum + x.amount, 0);
   const count = inMonth.length;
+  const remaining = take - cash - paidInMonth;
   const rows = [
-    ['מספר משמרות', count],
-    ['סה״כ שעות', parseFloat(hours.toFixed(2))],
-    ['סה״כ טיפים', fmt(tips)],
-    ['סה״כ הביתה', fmt(take)],
-    ['מזומן שהתקבל במשמרות', fmt(cash)],
-    ['תשלומים שנרשמו החודש', fmt(paidInMonth)],
-    ['נותר לתשלום על החודש', fmt(take - cash - paidInMonth)],
-    ['ממוצע למשמרת', count ? fmt(take / count) : fmt(0)]
+    ['מספר משמרות', count, ''],
+    ['סה״כ שעות', parseFloat(hours.toFixed(2)), ''],
+    ['סה״כ טיפים', fmt(tips), ''],
+    ['סה״כ הביתה', fmt(take), afterDeductionHtml(take, p.deductionPct)],
+    ['מזומן שהתקבל במשמרות', fmt(cash), ''],
+    ['תשלומים שנרשמו החודש', fmt(paidInMonth), ''],
+    ['נותר לתשלום על החודש', fmt(remaining), afterDeductionHtml(remaining, p.deductionPct)],
+    ['ממוצע למשמרת', count ? fmt(take / count) : fmt(0), '']
   ];
-  $('monthSummary').innerHTML = rows.map(([label, value]) =>
-    `<div class="summary-row"><span class="label">${label}</span><span class="value">${value}</span></div>`
+  $('monthSummary').innerHTML = rows.map(([label, value, sub]) =>
+    `<div class="summary-row"><div class="line"><span class="label">${label}</span><span class="value">${value}</span></div>${sub}</div>`
   ).join('');
 
   // Small all-time footer
@@ -612,6 +636,7 @@ function renderShifts() {
       <div class="shift-line">שכר ${fmt(c.wage)} · טיפים ${fmt(c.tips)}</div>
       ${cutLine}
       <div class="shift-line shift-take">סה״כ ליום: ${fmt(c.takeHome)}</div>
+      ${afterDeductionHtml(c.takeHome, p.deductionPct)}
       ${cashLine}
       <div class="shift-owed">המעסיק חייב על היום: ${fmt(c.owed)}</div>`;
     list.appendChild(li);
@@ -635,6 +660,7 @@ function renderShifts() {
 function renderSettings() {
   $('sName').value = profile().name;
   $('sRate').value = profile().rate;
+  $('sDeduction').value = profile().deductionPct;
 }
 
 /* ==================================================================
@@ -778,6 +804,18 @@ $('sRate').onchange = () => {
     return;
   }
   profile().rate = rate;
+  save();
+  render();
+};
+
+$('sDeduction').onchange = () => {
+  const pct = parseFloat($('sDeduction').value);
+  if (isNaN(pct) || pct < 0 || pct > 20) {
+    alert('אחוז הניכויים חייב להיות בין 0 ל־20.');
+    renderSettings();
+    return;
+  }
+  profile().deductionPct = pct;
   save();
   render();
 };
