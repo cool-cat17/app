@@ -446,10 +446,12 @@ const $ = (id) => document.getElementById(id);
    - owed for the day = takeHome − cash
 
    EVENT shifts ("אירוע") are different: pay is max(180, hourly wage),
-   and the worker keeps ALL the tips in cash on the spot (tips don't
-   affect the calculation at all). The employer still owes whatever of
-   that max(180, wage) amount wasn't already handed over in cash:
-   - owed for the day = max(180, wage) − cash
+   plus the worker keeps 100% of the tips in cash on the spot (tips are
+   never split with the employer on an event day). So:
+   - takeHome (total earned that day) = max(180, wage) + tips
+   - but the employer's DEBT only covers the max(180, wage) part, since
+     the tips never touched the employer's hands to begin with:
+     owed for the day = max(180, wage) − cash
    ================================================================== */
 function shiftMinutes(start, end) {
   const [sh, sm] = start.split(':').map(Number);
@@ -469,11 +471,13 @@ function calcShift(shift, rate) {
   const cash = shift.cash || 0;
 
   if (shift.isEvent) {
-    // אירוע: 180 ₪ or the hourly wage, whichever is higher — tips stay
-    // fully with the worker in cash and don't affect the calculation.
-    // The employer still owes whatever wasn't already paid in cash.
-    const takeHome = Math.max(180, wage);
-    const owed = takeHome - cash;
+    // אירוע: 180 ₪ or the hourly wage, whichever is higher, PLUS 100% of
+    // the tips (kept in cash on the spot — never split with the employer).
+    // Only the max(180, wage) part is owed by the employer, minus any of
+    // it already handed over in cash.
+    const eventPay = Math.max(180, wage);
+    const takeHome = eventPay + tips;
+    const owed = eventPay - cash;
     return { hours, wage, tips, cash, owed, employerCut: 0, takeHome, crossesMidnight, isEvent: true };
   }
 
@@ -648,7 +652,7 @@ function renderShifts() {
       : '';
     const owedLine = `<div class="shift-owed">המעסיק חייב על היום: ${fmt(c.owed)}</div>`;
     const tipsNote = c.isEvent
-      ? `<div class="shift-cash">טיפים (${fmt(c.tips)}) נשארים אצלי בכיס — לא משפיעים על החישוב</div>`
+      ? `<div class="shift-cash">כל הטיפים (${fmt(c.tips)}) נשארים אצלי בכיס — לא נכללים בסכום שהמעסיק חייב</div>`
       : '';
 
     li.innerHTML = `
@@ -665,7 +669,7 @@ function renderShifts() {
         <span dir="ltr">${s.start}–${s.end}</span> · ${fmtHours(c.hours)}
         ${c.crossesMidnight ? '<span class="badge">חוצה חצות</span>' : ''}
       </div>
-      <div class="shift-line">שכר ${fmt(c.wage)}${c.isEvent ? '' : ` · טיפים ${fmt(c.tips)}`}</div>
+      <div class="shift-line">שכר ${fmt(c.wage)} · טיפים ${fmt(c.tips)}</div>
       ${cutLine}
       <div class="shift-line shift-take">סה״כ ליום: ${fmt(c.takeHome)}</div>
       ${afterDeductionHtml(c.takeHome, p.deductionPct)}
@@ -720,10 +724,8 @@ function resetForm() {
 /* Hide the cash/tips fields for event shifts — the worker keeps
    everything in cash on the spot, so there's nothing to log there. */
 function updateEventFields() {
-  const isEvent = $('fEvent').checked;
-  // Tips don't affect the calculation for events (kept fully in cash),
-  // but cash received still matters — it's what the employer already paid.
-  $('tipsField').style.display = isEvent ? 'none' : '';
+  // Tips stay visible for events too — they're still earned income,
+  // just kept 100% in cash and excluded from what the employer owes.
 }
 $('fEvent').addEventListener('change', () => { updateEventFields(); updateCashWarning(); });
 
@@ -782,7 +784,7 @@ $('shiftForm').onsubmit = (e) => {
   const start = $('fStart').value;
   const end = $('fEnd').value;
   const isEvent = $('fEvent').checked;
-  const tips = isEvent ? 0 : parseFloat($('fTips').value || '0');
+  const tips = parseFloat($('fTips').value || '0');
   const cash = parseFloat($('fCash').value || '0');
 
   // Validation
