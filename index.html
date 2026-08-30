@@ -279,10 +279,16 @@
         </div>
       </div>
       <div class="field">
+        <label style="display:flex; align-items:center; gap:8px; font-weight:600; color:var(--text)">
+          <input type="checkbox" id="fEvent" style="width:auto">
+          אירוע (180 ₪ או שכר שעתי — הגבוה מביניהם, כל הטיפים אצלי בכיס)
+        </label>
+      </div>
+      <div class="field" id="tipsField">
         <label for="fTips">טיפים (₪)</label>
         <input type="number" id="fTips" min="0" step="0.01" inputmode="decimal" placeholder="0">
       </div>
-      <div class="field">
+      <div class="field" id="cashField">
         <label for="fCash">קיבלתי במזומן (₪)</label>
         <input type="number" id="fCash" min="0" step="0.01" inputmode="decimal" placeholder="0">
       </div>
@@ -371,9 +377,12 @@
        name, rate,                     // hourly rate in ₪
        deductionPct,                   // estimated payroll deductions %, 0–20
                                        // (older profiles have none → migrated to 0 on load)
-       shifts:   [{ id, date:"YYYY-MM-DD", start:"HH:MM", end:"HH:MM", tips, cash }],
+       shifts:   [{ id, date:"YYYY-MM-DD", start:"HH:MM", end:"HH:MM", tips, cash, isEvent }],
                                        // cash = ₪ handed to the worker at shift end
                                        // (older entries have no cash → migrated to 0 on load)
+                                       // isEvent = "אירוע": pay is max(180, hourly wage),
+                                       // worker keeps ALL tips in cash — employer owes nothing
+                                       // (older entries have no isEvent → migrated to false)
        payments: [{ id, ts, amount }]  // payouts recorded against the employer debt
      } x2]
    }
@@ -406,7 +415,7 @@ function sanitizeState(data) {
     deductionPct: (Number(p.deductionPct) >= 0 && Number(p.deductionPct) <= 20) ? Number(p.deductionPct) : 0,
     shifts: (Array.isArray(p.shifts) ? p.shifts : [])
       .filter((s) => s && validDate(s.date) && validTime(s.start) && validTime(s.end))
-      .map((s) => ({ id: s.id || uid(), date: s.date, start: s.start, end: s.end, tips: Math.max(0, Number(s.tips) || 0), cash: Math.max(0, Number(s.cash) || 0) })),
+      .map((s) => ({ id: s.id || uid(), date: s.date, start: s.start, end: s.end, tips: Math.max(0, Number(s.tips) || 0), cash: Math.max(0, Number(s.cash) || 0), isEvent: !!s.isEvent })),
     payments: (Array.isArray(p.payments) ? p.payments : [])
       .filter((x) => x && Number(x.amount))
       .map((x) => ({ id: x.id || uid(), ts: Number(x.ts) || Date.now(), amount: Number(x.amount) }))
@@ -435,6 +444,12 @@ const $ = (id) => document.getElementById(id);
    the ENTIRE take-home is owed by the employer — minus any cash
    handed to the worker at the end of that shift:
    - owed for the day = takeHome − cash
+
+   EVENT shifts ("אירוע") are different: pay is max(180, hourly wage),
+   and the worker keeps ALL the tips in cash on the spot (tips don't
+   affect the calculation at all). The employer still owes whatever of
+   that max(180, wage) amount wasn't already handed over in cash:
+   - owed for the day = max(180, wage) − cash
    ================================================================== */
 function shiftMinutes(start, end) {
   const [sh, sm] = start.split(':').map(Number);
@@ -449,7 +464,19 @@ function calcShift(shift, rate) {
   const hours = minutes / 60;
   const wage = hours * rate;
   const tips = shift.tips;
+  const crossesMidnight = shift.end <= shift.start;
+
   const cash = shift.cash || 0;
+
+  if (shift.isEvent) {
+    // אירוע: 180 ₪ or the hourly wage, whichever is higher — tips stay
+    // fully with the worker in cash and don't affect the calculation.
+    // The employer still owes whatever wasn't already paid in cash.
+    const takeHome = Math.max(180, wage);
+    const owed = takeHome - cash;
+    return { hours, wage, tips, cash, owed, employerCut: 0, takeHome, crossesMidnight, isEvent: true };
+  }
+
   let employerCut = 0, takeHome;
   if (tips < wage) {
     takeHome = wage;             // CASE 1: employer completes up to the wage
@@ -459,8 +486,7 @@ function calcShift(shift, rate) {
     takeHome = wage + excess * 0.85;
   }
   const owed = takeHome - cash;  // employer holds the tips → owes the rest
-  const crossesMidnight = shift.end <= shift.start;
-  return { hours, wage, tips, cash, owed, employerCut, takeHome, crossesMidnight };
+  return { hours, wage, tips, cash, owed, employerCut, takeHome, crossesMidnight, isEvent: false };
 }
 
 /* Current employer debt = all owed amounts minus all recorded payments */
@@ -620,10 +646,16 @@ function renderShifts() {
     const cashLine = c.cash > 0
       ? `<div class="shift-cash">קיבלתי במזומן: ${fmt(c.cash)}</div>`
       : '';
+    const owedLine = `<div class="shift-owed">המעסיק חייב על היום: ${fmt(c.owed)}</div>`;
+    const tipsNote = c.isEvent
+      ? `<div class="shift-cash">טיפים (${fmt(c.tips)}) נשארים אצלי בכיס — לא משפיעים על החישוב</div>`
+      : '';
 
     li.innerHTML = `
       <div class="shift-head">
-        <span class="shift-date">${weekday(s.date)}, ${fmtDate(s.date)}</span>
+        <span class="shift-date">${weekday(s.date)}, ${fmtDate(s.date)}
+          ${c.isEvent ? '<span class="badge">אירוע</span>' : ''}
+        </span>
         <span>
           <button class="link-btn" data-edit="${s.id}">עריכה</button>
           <button class="link-btn danger" data-del="${s.id}">מחיקה</button>
@@ -633,12 +665,13 @@ function renderShifts() {
         <span dir="ltr">${s.start}–${s.end}</span> · ${fmtHours(c.hours)}
         ${c.crossesMidnight ? '<span class="badge">חוצה חצות</span>' : ''}
       </div>
-      <div class="shift-line">שכר ${fmt(c.wage)} · טיפים ${fmt(c.tips)}</div>
+      <div class="shift-line">שכר ${fmt(c.wage)}${c.isEvent ? '' : ` · טיפים ${fmt(c.tips)}`}</div>
       ${cutLine}
       <div class="shift-line shift-take">סה״כ ליום: ${fmt(c.takeHome)}</div>
       ${afterDeductionHtml(c.takeHome, p.deductionPct)}
       ${cashLine}
-      <div class="shift-owed">המעסיק חייב על היום: ${fmt(c.owed)}</div>`;
+      ${tipsNote}
+      ${owedLine}`;
     list.appendChild(li);
   });
 
@@ -678,19 +711,32 @@ function resetForm() {
   $('fEnd').value = '';
   $('fTips').value = '';
   $('fCash').value = '';
+  $('fEvent').checked = false;
+  updateEventFields();
   $('cashWarning').style.display = 'none';
   showError('');
 }
+
+/* Hide the cash/tips fields for event shifts — the worker keeps
+   everything in cash on the spot, so there's nothing to log there. */
+function updateEventFields() {
+  const isEvent = $('fEvent').checked;
+  // Tips don't affect the calculation for events (kept fully in cash),
+  // but cash received still matters — it's what the employer already paid.
+  $('tipsField').style.display = isEvent ? 'none' : '';
+}
+$('fEvent').addEventListener('change', () => { updateEventFields(); updateCashWarning(); });
 
 /* Non-blocking heads-up when the cash received exceeds the day's take-home
    (allowed — the excess simply prepays other days). */
 function updateCashWarning() {
   const el = $('cashWarning');
+  const isEvent = $('fEvent').checked;
   const start = $('fStart').value, end = $('fEnd').value;
   const tips = Math.max(0, parseFloat($('fTips').value || '0') || 0);
   const cash = parseFloat($('fCash').value || '0') || 0;
   if (!start || !end || start === end || cash <= 0) { el.style.display = 'none'; return; }
-  const c = calcShift({ start, end, tips, cash }, profile().rate);
+  const c = calcShift({ start, end, tips, cash, isEvent }, profile().rate);
   if (cash > c.takeHome + 0.005) {
     el.textContent = `שימו לב: המזומן שקיבלת גבוה מהסכום היומי (${fmt(c.takeHome)}). זה אפשרי — העודף ייחשב כתשלום מראש על ימים אחרים.`;
     el.style.display = 'block';
@@ -699,6 +745,7 @@ function updateCashWarning() {
   }
 }
 ['fStart', 'fEnd', 'fTips', 'fCash'].forEach((id) => $(id).addEventListener('input', updateCashWarning));
+updateEventFields();
 
 function startEdit(id) {
   const s = profile().shifts.find((x) => x.id === id);
@@ -709,6 +756,8 @@ function startEdit(id) {
   $('fEnd').value = s.end;
   $('fTips').value = s.tips || '';
   $('fCash').value = s.cash || '';
+  $('fEvent').checked = !!s.isEvent;
+  updateEventFields();
   updateCashWarning();
   $('formTitle').textContent = 'עריכת משמרת';
   $('submitBtn').textContent = 'עדכון';
@@ -732,7 +781,8 @@ $('shiftForm').onsubmit = (e) => {
   const date = $('fDate').value;
   const start = $('fStart').value;
   const end = $('fEnd').value;
-  const tips = parseFloat($('fTips').value || '0');
+  const isEvent = $('fEvent').checked;
+  const tips = isEvent ? 0 : parseFloat($('fTips').value || '0');
   const cash = parseFloat($('fCash').value || '0');
 
   // Validation
@@ -742,7 +792,7 @@ $('shiftForm').onsubmit = (e) => {
   if (isNaN(tips) || tips < 0) return showError('סכום הטיפים חייב להיות מספר חיובי (או ריק).');
   if (isNaN(cash) || cash < 0) return showError('סכום המזומן חייב להיות מספר חיובי (או ריק).');
 
-  const data = { date, start, end, tips: Math.round(tips * 100) / 100, cash: Math.round(cash * 100) / 100 };
+  const data = { date, start, end, tips: Math.round(tips * 100) / 100, cash: Math.round(cash * 100) / 100, isEvent };
   if (editingId) {
     const s = profile().shifts.find((x) => x.id === editingId);
     Object.assign(s, data);
