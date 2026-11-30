@@ -437,9 +437,10 @@ const $ = (id) => document.getElementById(id);
    - wage = hours × hourly rate
    - tips <  wage: the day's take-home is exactly the wage
                    (the employer completes the tips up to the wage).
-   - tips >= wage: of the excess (tips − wage) the worker keeps 85%
-                   and 15% goes to the employer.
-                   Take-home = wage + 85% of the excess.
+   - tips >= wage: 15% of ALL the tips goes to the employer, the worker
+                   keeps 85%. Take-home = max(wage, 85% of tips) — if
+                   taking the 15% would drop below the minimum (wage),
+                   the worker is still paid the minimum.
    Tips are collected by the employer and paid out at month's end, so
    the ENTIRE take-home is owed by the employer — minus any cash
    handed to the worker at the end of that shift:
@@ -481,16 +482,24 @@ function calcShift(shift, rate) {
     return { hours, wage, tips, cash, owed, employerCut: 0, takeHome, crossesMidnight, isEvent: true };
   }
 
-  let employerCut = 0, takeHome;
+  // The employer takes 15% of ALL the tips (not just the excess over the wage),
+  // but the worker is never paid less than the minimum (the wage).
+  let employerCut = 0, takeHome, minApplied = false;
   if (tips < wage) {
-    takeHome = wage;             // CASE 1: employer completes up to the wage
+    takeHome = wage;             // CASE 1: tips under the minimum → employer completes up to the wage
   } else {
-    const excess = tips - wage;  // CASE 2: tips cover the wage, split the excess
-    employerCut = excess * 0.15;
-    takeHome = wage + excess * 0.85;
+    const afterCut = tips * 0.85;  // CASE 2: tips reached the minimum → 15% off everything
+    if (afterCut >= wage) {
+      takeHome = afterCut;
+      employerCut = tips * 0.15;
+    } else {
+      takeHome = wage;           // 15% off would drop below the minimum → still paid the minimum
+      employerCut = tips - wage;
+      minApplied = true;
+    }
   }
   const owed = takeHome - cash;  // employer holds the tips → owes the rest
-  return { hours, wage, tips, cash, owed, employerCut, takeHome, crossesMidnight, isEvent: false };
+  return { hours, wage, tips, cash, owed, employerCut, minApplied, takeHome, crossesMidnight, isEvent: false };
 }
 
 /* Current employer debt = all owed amounts minus all recorded payments */
@@ -645,7 +654,7 @@ function renderShifts() {
     li.className = 'shift';
 
     const cutLine = c.employerCut > 0
-      ? `<div class="shift-cut">15% למעסיק מהעודף: ${fmt(c.employerCut)}</div>`
+      ? `<div class="shift-cut">${c.minApplied ? 'למעסיק (נשמר שכר מינימום)' : '15% למעסיק מכל הטיפים'}: ${fmt(c.employerCut)}</div>`
       : '';
     const cashLine = c.cash > 0
       ? `<div class="shift-cash">קיבלתי במזומן: ${fmt(c.cash)}</div>`
